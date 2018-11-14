@@ -14,15 +14,21 @@ wlcGroups = {}
 __slots__ = wlcGroups
 
 class WlcAudit(object):
+    """ Audit a WLC, extract AP name, mac address and CDP information like
+        Switch the APs are connected to and Switch Interface.
+    """
 
-    def runCommand(self, CI, command):
+    def __init__(self, ciName):
+        self.ciName = ciName
+
+
+    def runCommand(self, command):
         try:
-            proc = Popen(['getlivedata', CI, 'wlogin', command], stdout=PIPE, stderr=PIPE)
+            proc = Popen(['getlivedata', self.ciName, 'wlogin', command], stdout=PIPE, stderr=PIPE)
             stdout, stderr = proc.communicate()
         #output = stdout.readlines()
         except:
-            print "Not able to run getlivedata"
-            raise SystemExit
+            print "Passing on %s"%ciName
 
         return stdout.split('\n')
 
@@ -34,44 +40,70 @@ class WlcAudit(object):
         flexConnectBeginDigit = re.compile(r'^(\d+.*\b)(?:\s+)(\d+)', re.MULTILINE)
         for line in flexConnectGroups:
 
+            #check if line if empty, if so it will continue with next iteration
+            if not line:
+                continue
+
             if "FlexConnect Group Summary" in line:
                 GroupTotal = (line.split()[-1])
                 print "Total Groups found: %s"%GroupTotal
 
             matchFlexGroupStartDigit = flexConnectBeginDigit.search(line)
             if matchFlexGroupStartDigit:
-                wlcGroups[matchFlexGroupStartDigit.group(1)] = {'count': int(matchFlexGroupStartDigit.group(2))}
+                FlexGroupName = matchFlexGroupStartDigit.group(1)
+                FlexGroupCount = int(matchFlexGroupStartDigit.group(2))
 
             matchFlexGroup = flexConnectPattern.search(line)
             if matchFlexGroup:
-                wlcGroups[matchFlexGroup.group(1)] = {'count':int(matchFlexGroup.group(2))}
-        #for item in wlcGroups:
-            #print item + "\t" + wlcGroups[item]
+                FlexGroupName = matchFlexGroup.group(1)
+                FlexGroupCount = int(matchFlexGroup.group(2))
 
-    def getAPs(self, apGroup, flexGroupName):
+            wlcGroups['FlexGroupName'] = {}
+            wlcGroups['FlexGroupName'] = {FlexGroupName:{}}
+            wlcGroups['FlexGroupName'][FlexGroupName].update({'count': FlexGroupCount})
+
+
+    def getAPs(self, apGroup, FlexGroupName):
         # APs that are joined to flexConnect are identified by the following RegEx pattern
         otherAPsPattern = re.compile(r'^([0-9a-z]+:[0-9a-z]+:[0-9a-z]+:[0-9a-z]+:[0-9a-z]+:[0-9a-z]+)(?:\s+)(?:Manual\s+No)',re.MULTILINE)
         # APs that are not joined to flexConnect are identified with the following pattern
         joinedAPsPattern = re.compile(r'^([0-9a-z]+:[0-9a-z]+:[0-9a-z]+:[0-9a-z]+:[0-9a-z]+:[0-9a-z]+)(?:\s+)(?!Manual|Cloud)([a-zA-Z0-9\-_]+)(?:\s+)(\w+)',re.MULTILINE)
+        
+        # Following loop will extract information: AP Name, MAc Address and Status(Online, Not Joined)
+        # and save it to the dictionary
         for line in apGroup:
+
             matchNotJoined = otherAPsPattern.search(line)
             if matchNotJoined:
                 macAddress = matchNotJoined.group(1)
-                wlcGroups[flexGroupName]['macAddress'] = {}
-                wlcGroups[flexGroupName]['macAddress'][macAddress] = {}
-                wlcGroups[flexGroupName]['macAddress'][macAddress]['status'] = 'Not Joined'
-                #print wlcGroups[flexGroupName]['macAddress']
+                apName = 'NotAssigned_' + macAddress
+                apStatus = 'Not Joined'
 
             matchJoined = joinedAPsPattern.search(line) 
             if matchJoined:
                 macAddress = matchJoined.group(1)
-                apStatus = matchJoined.group(3)
                 apName = matchJoined.group(2)
-                wlcGroups[flexGroupName]['macAddress'] = {}
-                wlcGroups[flexGroupName]['macAddress'][macAddress] = {}
-                wlcGroups[flexGroupName]['macAddress'][macAddress]['status'] = apStatus
-                wlcGroups[flexGroupName]['macAddress'][macAddress]['apName'] = apName
-                #print wlcGroups[flexGroupName]['macAddress']
+                apStatus = matchJoined.group(3)
+            
+            # this statement will make sure that if line in apGroup does not match 
+            # the regular expressions the variables macAddress, apName and apStatus
+            # won't be added with "Null" values to the dictionary
+            try:
+                wlcGroups['FlexGroupName'][FlexGroupName].update({'apName':{}})
+                wlcGroups['FlexGroupName'][FlexGroupName]['apName'].update({apName:{}})
+                wlcGroups['FlexGroupName'][FlexGroupName]['apName'][apName].update({'macAddress':macAddress})
+                wlcGroups['FlexGroupName'][FlexGroupName]['apName'][apName].update({'status':apStatus})
+            except:
+                pass
+
+
+    def get_cdpInfo(self, apName):
+        # Run the following command and extract CDP neighbor information
+        command = 'show ap cdp neighbors ap-name' + apName
+        results = self.runCommand(command)
+        for line in results:
+            print line
+        raise SystemExit
 
 
 def main():
@@ -83,20 +115,32 @@ def main():
     # count configured and stored them into a dictionary
     ciName = 'usrdcwlc01'
 
-    wlc = WlcAudit()
+    wlc = WlcAudit(ciName)
     command = 'show flexconnect group summary'
-    results = set(wlc.runCommand(ciName, command))
+    results = set(wlc.runCommand(command))
     wlc.extractGroups(results)
 
-    for flexGroupName in wlcGroups.keys():
-        if wlcGroups[flexGroupName]['count'] != 0:
-            print wlcGroups[flexGroupName]['count']
-            command = 'show flexconnect group detail ' + flexGroupName + ' aps'
-            output = set(wlc.runCommand(ciName, command))
-            wlc.getAPs(output, flexGroupName)
-            #if wlcGroups[flexGroupName]['count'] == 11:
-            #    print wlcGroups
-            #    raise SystemExit
+    for FlexGroupName in wlcGroups['FlexGroupName'].keys():
+
+        # if there's no APs Joined in FlexGroup Name skip the group
+        if wlcGroups['FlexGroupName'][FlexGroupName]['count'] == 0:
+            continue
+        else:
+            command = 'show flexconnect group detail ' + FlexGroupName + ' aps'
+            results = set(wlc.runCommand(command))
+
+            # run the method to extract AP information: name, mac address
+            wlc.getAPs(results, FlexGroupName)
+            print wlcGroups
+            
+            if wlcGroups['FlexGroupName'][FlexGroupName]['count'] == 11:
+                
+                raise SystemExit
+                print "Passing " + FlexGroupName + " to CDP neighbor Discovery"
+                for apName in wlcGroups['FlexGroupName'][FlexGroupName].keys():
+                    wlc.get_cdpInfo(apName)
+
+
 
 if __name__ == '__main__':
     main()
