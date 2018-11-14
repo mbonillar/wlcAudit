@@ -38,6 +38,8 @@ class WlcAudit(object):
         # there's two ways to detect group names
         flexConnectPattern = re.compile(r'(^\S+)(?:\s+)(\d+)',re.MULTILINE)
         flexConnectBeginDigit = re.compile(r'^(\d+.*\b)(?:\s+)(\d+)', re.MULTILINE)
+
+        wlcGroups['FlexGroupName'] = {}
         for line in flexConnectGroups:
 
             #check if line if empty, if so it will continue with next iteration
@@ -58,7 +60,6 @@ class WlcAudit(object):
                 FlexGroupName = matchFlexGroup.group(1)
                 FlexGroupCount = int(matchFlexGroup.group(2))
 
-            wlcGroups['FlexGroupName'] = {}
             wlcGroups['FlexGroupName'] = {FlexGroupName:{}}
             wlcGroups['FlexGroupName'][FlexGroupName].update({'count': FlexGroupCount})
 
@@ -71,6 +72,7 @@ class WlcAudit(object):
         
         # Following loop will extract information: AP Name, MAc Address and Status(Online, Not Joined)
         # and save it to the dictionary
+        wlcGroups['FlexGroupName'][FlexGroupName].update({'apName':{}})
         for line in apGroup:
 
             matchNotJoined = otherAPsPattern.search(line)
@@ -89,7 +91,6 @@ class WlcAudit(object):
             # the regular expressions the variables macAddress, apName and apStatus
             # won't be added with "Null" values to the dictionary
             try:
-                wlcGroups['FlexGroupName'][FlexGroupName].update({'apName':{}})
                 wlcGroups['FlexGroupName'][FlexGroupName]['apName'].update({apName:{}})
                 wlcGroups['FlexGroupName'][FlexGroupName]['apName'][apName].update({'macAddress':macAddress})
                 wlcGroups['FlexGroupName'][FlexGroupName]['apName'][apName].update({'status':apStatus})
@@ -132,7 +133,10 @@ def main():
             # run the method to extract AP information: name, mac address
             wlc.getAPs(results, FlexGroupName)
             print wlcGroups
-            
+
+            #wlc.get_cdpInfo(apName)
+            #print wlcGroups
+
             if wlcGroups['FlexGroupName'][FlexGroupName]['count'] == 11:
                 
                 raise SystemExit
