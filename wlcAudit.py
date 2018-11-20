@@ -1,11 +1,12 @@
 #!/usr/bin/python
 import time
-from subprocess import *
+import subprocess
 import threading
 import Queue
 import sys
 import os
 import re
+import json
 
 # declaring dictionary that will contain script information
 # Flexconnect Groups, AP CDP Information
@@ -24,13 +25,13 @@ class WlcAudit(object):
 
     def runCommand(self, command):
         try:
-            proc = Popen(['getlivedata', self.ciName, 'wlogin', command], stdout=PIPE, stderr=PIPE)
+            proc = subprocess.Popen(['getlivedata', self.ciName, 'wlogin', command], stdout=PIPE, stderr=PIPE)
             stdout, stderr = proc.communicate()
         #output = stdout.readlines()
         except:
             print "Passing on %s"%ciName
 
-        return stdout.split('\n')
+        return set(stdout.split('\n'))
 
 
     def extractGroups(self, flexConnectGroups):
@@ -60,7 +61,7 @@ class WlcAudit(object):
                 FlexGroupName = matchFlexGroup.group(1)
                 FlexGroupCount = int(matchFlexGroup.group(2))
 
-            wlcGroups['FlexGroupName'] = {FlexGroupName:{}}
+            wlcGroups['FlexGroupName'].update({FlexGroupName:{}})
             wlcGroups['FlexGroupName'][FlexGroupName].update({'count': FlexGroupCount})
 
 
@@ -98,16 +99,54 @@ class WlcAudit(object):
                 pass
 
 
-    def get_cdpInfo(self, apName):
+    def get_cdpInfo(self, apName, FlexGroupName, results):
         # Run the following command and extract CDP neighbor information
-        command = 'show ap cdp neighbors ap-name' + apName
-        results = self.runCommand(command)
+        # the following pattern will match
+        # MBUS-Industry-23C6  10.50.128.51  MBUS-Industry-SW2.REYESHOLDINGS.COM  GigabitEthernet0/7
+        # Group 1.  0-18    `MBUS-Industry-23C6`
+        # Group 2.  20-32   `10.50.128.51`
+        # Group 3.  62-97   `MBUS-Industry-SW2.REYESHOLDINGS.COM`
+        # Group 4.  99-117  `GigabitEthernet0/7`
+        cdpNeighborPattern = re.compile(r'(\b.+\b)(?:\s+)(\d+\.\d+\.\d+\.\d+)(?:\s+)(\b\S+\b)(?:\s+)(.+)')
         for line in results:
-            print line
-        raise SystemExit
+            # seach each line of the results for the matching pattern
+            cdpInfoMatch = cdpNeighborPattern.search(line)
+            if cdpInfoMatch:
+                apIpAddress = cdpInfoMatch.group(2)
+                neighborName = cdpInfoMatch.group(3)
+                neighborIntName = cdpInfoMatch.group(4)
+                wlcGroups['FlexGroupName'][FlexGroupName]['apName'][apName].update({'ipAddress': apIpAddress})
+                wlcGroups['FlexGroupName'][FlexGroupName]['apName'][apName].update({'neighborName': neighborName})
+                wlcGroups['FlexGroupName'][FlexGroupName]['apName'][apName].update({'neighborIntName': neighborIntName})
+        
+
+    def apInventoryInfo(self, apName, FlexGroupName, results):
+        # This module will collect Access Point SerialNumber and Model Number
+        # (Cisco Controller) >show ap inventory RCCB_LA_bb64
+        # NAME: "AP2700"    , DESCR: "Cisco Aironet 2700 Series (IEEE 802.11n) Access Point"
+        # PID: AIR-CAP2702E-B-K9,  VID: V03,  SN: FJC2135N0PD
+        apInventoryPattern = re.compile(r'(?:PID:\s+)(\b[a-zA-Z0-9\-]+\b)(?:,.+)(?:SN:\s+)(.+$)')
+        for line in results:
+            
+            # PID: AIR-AP2802E-B-K9,  VID: V,  SN: FJC2235M328
+            # Group 1.  `AIR-AP2802E-B-K9`
+            # Group 2.  `FJC2235M328`
+            inventoryMatch = apInventoryPattern.search(line)
+            if inventoryMatch:
+                apModel = inventoryMatch.group(1)
+                apSerial = inventoryMatch.group(2)
+                wlcGroups['FlexGroupName'][FlexGroupName]['apName'][apName].update({'apModel': apModel})
+                wlcGroups['FlexGroupName'][FlexGroupName]['apName'][apName].update({'apSerial': apSerial})
+
+    @staticmethod
+    def export_to_json():
+        with open(WlcAudit.ciName + '_Audit.json', 'w') as outputFile:
+            json.dump(wlcGroups, outputFile)
 
 
 def main():
+
+    startTime = time.time()
 
     # example code run by this function
     # getlivedata usrdcwlc01 wlogin 'show flexconnect group summary'
@@ -118,32 +157,38 @@ def main():
 
     wlc = WlcAudit(ciName)
     command = 'show flexconnect group summary'
-    results = set(wlc.runCommand(command))
+    results = wlc.runCommand(command)
     wlc.extractGroups(results)
 
     for FlexGroupName in wlcGroups['FlexGroupName'].keys():
-
+        print wlcGroups['FlexGroupName'].keys()
+        print "Working on: " + FlexGroupName
         # if there's no APs Joined in FlexGroup Name skip the group
-        if wlcGroups['FlexGroupName'][FlexGroupName]['count'] == 0:
-            continue
-        else:
+        if wlcGroups['FlexGroupName'][FlexGroupName]['count'] > 0:
+            print "FlexGroup count: " + str(wlcGroups['FlexGroupName'][FlexGroupName]['count'])
             command = 'show flexconnect group detail ' + FlexGroupName + ' aps'
-            results = set(wlc.runCommand(command))
+            results = wlc.runCommand(command)
 
             # run the method to extract AP information: name, mac address
+            print "getting list of APs: "
             wlc.getAPs(results, FlexGroupName)
-            print wlcGroups
 
-            #wlc.get_cdpInfo(apName)
-            #print wlcGroups
+            for apName in wlcGroups['FlexGroupName'][FlexGroupName]['apName'].keys():
+                print "AP Name is: %s"%apName
+                # run command to get CDP information
+                command = 'show ap cdp neighbors ap-name ' + apName.strip()
+                results = wlc.runCommand(command)
+                wlc.get_cdpInfo(apName, FlexGroupName, results)
 
-            if wlcGroups['FlexGroupName'][FlexGroupName]['count'] == 11:
-                
-                raise SystemExit
-                print "Passing " + FlexGroupName + " to CDP neighbor Discovery"
-                for apName in wlcGroups['FlexGroupName'][FlexGroupName].keys():
-                    wlc.get_cdpInfo(apName)
+                # run command to get serial number and model number
+                command = "show ap inventory " + apName
+                results = wlc.runCommand(command)
+                wlc.apInventoryInfo(apName, FlexGroupName, results)
+                #print wlcGroups
 
+    wlc.export_to_json()
+    endTime = time.time()
+    print "Script run for %d seconds"%(endTime - startTime)
 
 
 if __name__ == '__main__':
