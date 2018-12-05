@@ -14,6 +14,7 @@ import pprint
 # declaring dictionary that will contain script information
 # Flexconnect Groups, AP CDP Information
 wlcData = {}
+wlcData['flexGroupName'] = {}
 
 __slots__ = wlcData
 """getting today's date"""
@@ -100,8 +101,8 @@ class WlcAudit(object):
                         apModel = lines[2]
                         apMac = lines[3]
                         apIP = lines[ipAddIndex]
-                except:
-                    continue
+                except IndexError as e:
+                    wlcScriptLogger.error("Exception occurred", exc_info=True)
                 
 
             flexGroupList = []
@@ -143,7 +144,7 @@ class WlcAudit(object):
             return rancidConfig
 
         except:
-            print "Cannot run viewrancidfile script for %s"%self.ciName
+            wlcScriptLogger.error("Exception occurred", exc_info=True)
             raise SystemExit
 
 
@@ -158,7 +159,6 @@ class WlcAudit(object):
         # Group 2. `44:2b:03:9a:cd:28` 
         flexgroupPattern = re.compile(r'(?:flexconnect group )(.+)(?:\s+ap add\s+)(.+)')
         
-        wlcData['flexGroupName'] = {}
         for line in rancidFile:
             match = flexgroupPattern.search(line)
             # if match is found store flexGroup and AP mac address in wlcData database
@@ -185,11 +185,65 @@ class WlcAudit(object):
         cdpResults = self.runCommand('show ap cdp neighbors all')
 
         for line in cdpResults:
-            if 'Controller' in line or not line:
+            if 'Controller' in line or not line or 'IP address' in line or '------------------' in line:
                 continue
             else:
-                wlcScriptLogger.info(line)
+                cdpInfo = line.split()
+                try:
+                    apName = cdpInfo[0]
+                    apIPInfo = cdpInfo[1]
+                    neighborName = cdpInfo[2]
+                    neighborIntf = cdpInfo[3]
+                except IndexError as e:
+                    wlcScriptLogger.error("Exception occurred", exc_info=True)
 
+
+
+            flexGroupList = []
+            flexGroupList = wlcData['flexGroupName'].keys()
+            for flexGroup in flexGroupList:
+                wlcScriptLogger.info("Running on Flex Group: " + flexGroup)
+                apMacAddListData = wlcData['flexGroupName'][flexGroup]['apList'].keys()
+                for macAddress in apMacAddListData:
+                    try:
+                        storedAPName = wlcData['flexGroupName'][flexGroup]['apList'][macAddress]['apName']
+                        if apName == storedAPName:
+                            wlcData['flexGroupName'][flexGroup]['apList'][macAddress].update({'neighborName':neighborName})
+                            wlcData['flexGroupName'][flexGroup]['apList'][macAddress].update({'neighborIntf':neighborIntf})
+                            continue
+                    except KeyError as e:
+                        wlcScriptLogger.error("Exception occurred", exc_info=True)
+
+    def defaultFlexGroup(self):
+        """
+            Some WLC have APs provisioned under default FlexConnect Group, This will check for any APs
+            associated to this group
+        """
+        defaultFlexGroup = 0
+        defaultGroupList = self.runCommand('show flexconnect group detail default-flex-group aps')
+        # Verify below if default flex group has any APs associated
+        for groupItem in defaultGroupList:
+            if 'Number of APs in Group' in groupItem:
+                apCount = groupItem.split()
+                if apCount[-1] > 0:
+                    defaultFlexGroup = apCount[-1]
+                    break
+        # if default flex group has APs associated, save it's elements the main Dictionary
+        if defaultFlexGroup > 0:
+            try:
+                wlcData['flexGroupName'].update({'default-flex-group':{}})
+                wlcData['flexGroupName']['default-flex-group'].update({'apList':{}})
+                for line in defaultGroupList:
+                    if 'Joined' in line:
+                        flexGroupItems = line.split()
+                        macAdd = flexGroupItems[0]
+                        apName = flexGroupItems[1]
+                        print "MacAddres: %s and AP Name: %s"%(macAdd, apName)
+                        wlcData['flexGroupName']['default-flex-group']['apList'].update({macAdd:{}})
+                        wlcData['flexGroupName']['default-flex-group']['apList'][macAdd].update({'apName':apName})
+            except KeyError as e:
+                wlcScriptLogger.error("Exception occurred on FUNCTION: defaultFlexGroup",exc_info=True)
+            return wlcData
 
 
     @staticmethod
@@ -206,6 +260,37 @@ class WlcAudit(object):
             json.dump(wlcData, outputFile)
 
 
+    def export_to_csv(self):
+        '''
+        This method will look for JSON file in current directory where script is
+        and parse file to create a CSV file which can be exported to Excel
+        '''
+        with open(self.ciName + '_Audit_2018-11-29_1346.json') as jsonData:
+            wlcDataStore = json.load(jsonData)
+
+        outputFile = self.ciName + "_audit.csv"
+        with open(outputFile, 'w') as auditFile:
+            auditFile.write("Flex_Group_Name,Access_Point_Name,Access_Point_Model,Access_Point_macAddress,")
+            auditFile.write("Access_Point_IP_Address,CDP_Neighbor_Name,CDP_Neighbor_Interface" + "\n")
+            flexGroupList = []
+            flexGroupList = wlcDataStore["flexGroupName"].keys()
+            for flexGroup in flexGroupList:
+                apList = wlcDataStore["flexGroupName"][flexGroup]["apList"].keys()
+                for apMacAddress in apList:
+                    try:
+                        apName = wlcDataStore["flexGroupName"][flexGroup]["apList"][apMacAddress]["apName"]
+                        apModel = wlcDataStore["flexGroupName"][flexGroup]["apList"][apMacAddress]["apModel"]
+                        apIPAddress = wlcDataStore["flexGroupName"][flexGroup]["apList"][apMacAddress]["ipAddress"]
+                        neighborName = wlcDataStore["flexGroupName"][flexGroup]["apList"][apMacAddress]["neighborName"]
+                        neighborIntf = wlcDataStore["flexGroupName"][flexGroup]["apList"][apMacAddress]["neighborIntf"]
+                        auditFile.write(flexGroup + "," + apName+ "," + apModel + "," + apMacAddress  + ",")
+                        auditFile.write(apIPAddress + "," + neighborName + "," + neighborIntf + "\n")
+                    except KeyError as e:
+                        wlcScriptLogger.error("Exception occurred", exc_info=True)
+                        auditFile.write(flexGroup + "," + "Not provisioned" + "," + "Not Provisioned" + "," + apMacAddress+ ",")
+                        auditFile.write("Not Provisioned" + "," + "Not Provisioned" + "," + "Not Provisioned" + "\n")
+
+
 def main():
 
     startTime = time.time()
@@ -215,11 +300,12 @@ def main():
     # getlivedata fit01ip-wlc5508-1 wlogin 'show flexconnect group summary'
     # The following script run the bellow above commands, get the AP Group 
     # count configured and stored them into a dictionary
-    ciName = 'usrdcwlc01'
+    ciName = 'wc-bww-7500-msp-1'
 
     wlc = WlcAudit(ciName)
     wlc.parseRancidFile()
     wlc.apSummaryInfo()
+    wlc.apCDPInfo()
 
     wlc.export_to_json(ciName)
     endTime = time.time()
