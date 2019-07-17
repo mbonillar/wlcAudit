@@ -32,30 +32,6 @@ __slots__ = wlcData
 today = datetime.date.today()
 mydate = str(today.year) + "-" + str(today.month) + "-" + str(today.day)
 
-""" BEGINING - logging configuration section for this script
-    The will be a file with wlcAuditLog_2018-11-27.log name
-    date will be assigned when the script runs,
-    also there will be a script log during development on CLI stdout """
-
-LOG_FILENAME = "wlcAuditLog_" + mydate + ".log"
-wlcScriptLogger = logging.getLogger(__name__)
-wlcScriptLogger.setLevel(logging.DEBUG)
-
-fileLog = logging.FileHandler(LOG_FILENAME)
-fileLog.setLevel(logging.ERROR)
-
-streamLog = logging.StreamHandler()
-streamLog.setLevel(logging.INFO)
-
-formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
-
-fileLog.setFormatter(formatter)
-streamLog.setFormatter(formatter)
-
-wlcScriptLogger.addHandler(fileLog)
-wlcScriptLogger.addHandler(streamLog)
-''' END - Logging configuration section'''
-
 
 class WlcAudit(object):
     """ Audit a WLC, extract AP name, mac address and CDP information like
