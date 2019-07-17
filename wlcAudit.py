@@ -1,4 +1,6 @@
 #!/usr/bin/python
+from __future__ import print_function
+from collections import defaultdict
 import time
 import subprocess
 from multiprocessing import Process
@@ -11,17 +13,18 @@ import logging
 import datetime
 import pprint
 
+
 # declaring dictionary that will contain script information
 # Flexconnect Groups, AP CDP Information
-wlcData = {}
+wlcData = defaultdict(dict)
 wlcData['flexGroupName'] = {}
 
 # declaring dictionary structure for show ap summary command output
-apSummaryDict = {}
+apSummaryDict = defaultdict(dict)
 apSummaryDict.update({"apName":{}})
 
 # delcaring dictionary structure for show ap neighbors all command output
-apNeighborsDict = {}
+apNeighborsDict = defaultdict(dict)
 apNeighborsDict.update({"apName":{}})
 
 __slots__ = wlcData
@@ -64,11 +67,12 @@ class WlcAudit(object):
 
     def runCommand(self, command):
         try:
-            proc = subprocess.Popen(['getlivedata', self.ciName, 'wlogin', command], stdout=subprocess.PIPE)
+            proc = subprocess.Popen(['sudo', '-u', 'binc', '/opt/sbin/wlogin',
+                                    '-c', command, self.ciName, ],
+                                    stdout=subprocess.PIPE)
             stdout = proc.communicate()[0]
-        #output = stdout.readlines()
         except:
-            print "Not able to run getlivedata on %s"%ciName
+            print("Not able to run getlivedata on %s" % self.ciName)
             raise SystemExit
         # to avoid duplicate results
         return set(stdout.split('\n'))
@@ -79,14 +83,14 @@ class WlcAudit(object):
         (Cisco Controller) >show ap summary
         RFS_LAX_BevChem_6ACE  2     AIR-AP2802E-B-K9      78:0c:f0:8e:6a:ce  (continues next line)
         default location  US          10.49.136.51       1       [0 ,0 ,0 ] """
-        
+
         apSummaryOutput = self.runCommand('show ap summary')
         # patter will match output line after if below
         if apSummaryOutput:
             apPattern = re.compile(r'(\S+)(?:\s+\d+\s+)(\S+)(?:\s+)'
                                     '(\w+:\w+:\w+:\w+:\w+:\w+)(?:\s+.+\s)'
                                     '(\d+\.\d+\.\d+\.\d+)(?:\s+\d+\s+\[.+\])')
-            
+
             for line in apSummaryOutput:
                 # when default location is configured then index to find IP address is 7 otherwise is 6
                 # RCCB-Union-City-ced4  2     AIR-CAP2702E-B-K9     50:0f:80:89:ce:d4  default location US
@@ -101,7 +105,7 @@ class WlcAudit(object):
                     apSummaryDict["apName"][apName].update({"apMacAdd":apMacAdd})
                     apSummaryDict["apName"][apName].update({"apIPAdd":apIPAdd})
         else:
-            print "I was not able to retrieve Access Point Summary information"
+            print("I was not able to retrieve Access Point Summary information")
             sys.exit()
 
     def getRancidFile(self):
@@ -140,12 +144,12 @@ class WlcAudit(object):
             pull from getRancidFile method"""
 
         rancidFile = self.getRancidFile()
-    
+
         # the pattern bellow is to extract FlexConnect Group and AP mac address
         # Group 1. `9700 Building`
         # Group 2. `44:2b:03:9a:cd:28` 
         flexgroupPattern = re.compile(r'(?:flexconnect group )(.+)(?:\s+ap add\s+)(.+)')
-        
+
         for line in rancidFile:
             match = flexgroupPattern.search(line)
             # if match is found store flexGroup and AP mac address in wlcData database
@@ -160,13 +164,12 @@ class WlcAudit(object):
                     wlcData['flexGroupName'].update({flexGroupName:{}})
                     wlcData['flexGroupName'][flexGroupName].update({'apList':{}})
                     wlcData['flexGroupName'][flexGroupName]['apList'].update({apMacAddress:{}})
-
-        return wlcData                
+        return wlcData  
 
     def apCDPInfo(self):
         """ This method will parse each line from command output: show ap cdp neighbors all.
-        The script will pull Neighbor SW name and Interface and information to wlcData JSON variable.
-        RFS_LAX_BevChem_6ACE  10.49.136.51= rfs-LAX-BevChem-SW1.REYESHOLDINGS.COM  GigabitEthernet1/0/24
+            The script will pull Neighbor SW name and Interface and information to wlcData JSON variable.
+            RFS_LAX_BevChem_6ACE  10.49.136.51= rfs-LAX-BevChem-SW1.REYESHOLDINGS.COM  GigabitEthernet1/0/24
         """
         cdpNeighborPattern = re.compile(r'(\S+)(?:\s+\d+\.\d+\.\d+\.\d+\s+)'
                                         '(\S+)(?:\s+)(\S+\s?\d+)')
@@ -183,7 +186,7 @@ class WlcAudit(object):
                     apNeighborsDict["apName"][apName].update({"neighborName":neighborName})
                     apNeighborsDict["apName"][apName].update({"intName":intName})
         else:
-            print "I was not able to retreive CDP Neighbor information"
+            print("I was not able to retreive CDP Neighbor information")
             sys.exit()
 
     @staticmethod
@@ -212,12 +215,25 @@ class WlcAudit(object):
             apAudit.write("Neighbor_Device_Interface" + "\n")
             for apName in apSummaryDict["apName"].keys():
                 apAudit.write(apName + ",")
-                apAudit.write(apSummaryDict["apName"][apName]["apModel"] + ",")
-                apAudit.write(apSummaryDict["apName"][apName]["apMacAdd"] + ",")
-                apAudit.write(apSummaryDict["apName"][apName]["apIPAdd"] + ",")
-                apAudit.write(apNeighborsDict["apName"][apName]["neighborName"] + ",")
-                apAudit.write(apNeighborsDict["apName"][apName]["intName"] + "\n")
-                
+                apAudit.write(
+                    apSummaryDict["apName"][apName]["apModel"] + ",")
+                apAudit.write(
+                    apSummaryDict["apName"][apName]["apMacAdd"] + ",")
+                apAudit.write(
+                    apSummaryDict["apName"][apName]["apIPAdd"] + ",")
+                try:
+                    apAudit.write(
+                        apNeighborsDict["apName"][apName]["neighborName"] +
+                        ",")
+                except KeyError:
+                    apAudit.write("Not_Found" + ",")
+                try:
+                    apAudit.write(
+                        apNeighborsDict["apName"][apName]["intName"] + "\n")
+                except KeyError:
+                    apAudit.write("Not_Found" + "\n")
+
+
 def main():
 
     startTime = time.time()
@@ -225,30 +241,28 @@ def main():
     # example code run by this function
     # getlivedata usrdcwlc01 wlogin 'show flexconnect group summary'
     # getlivedata fit01ip-wlc5508-1 wlogin 'show flexconnect group summary'
-    # The following script run the bellow above commands, get the AP Group 
+    # The following script run the bellow above commands, get the AP Group
     # count configured and stored them into a dictionary
     try:
         ciName = sys.argv[1]
     except IndexError:
-        print "HOW TO USE:"
-        print "wlcAudit <ciName>"
-        sys.exit() 
+        print("HOW TO USE:")
+        print("wlcAudit <ciName>")
+        sys.exit()
 
     wlc = WlcAudit(ciName)
-    #wlc.parseRancidFile()
-    #Multiprocessing reduces code execution when APs in WLC are a big amount
+    # wlc.parseRancidFile()
+    # Multiprocessing reduces code execution when APs in WLC are a big amount
     process1 = threading.Thread(target=wlc.apSummaryInfo())
     process2 = threading.Thread(target=wlc.apCDPInfo())
     process1.start()
     process2.start()
     process1.join()
     process2.join()
-    #pprint.pprint(apSummaryDict)
-    #pprint.pprint(apNeighborsDict)
     wlc.export_to_csv()
 
     endTime = time.time()
-    print "Script run for %d seconds"%(endTime - startTime)
+    print("Script run for %d seconds" % (endTime - startTime))
 
 
 if __name__ == '__main__':
